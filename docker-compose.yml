@@ -1,0 +1,97 @@
+services:
+  backend:
+    build:
+      context: ./
+      dockerfile: Dockerfile
+    env_file:
+      - ./.env
+    depends_on:
+      db:
+        condition: service_healthy
+      #ollama:
+      #  condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    networks:
+      - rag_backend_network
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+      - ./pyproject.toml:/app/pyproject.toml
+      - ${EMBEDDING_LOCAL_PATH}:${EMBEDDING_PATH}
+      - ${RAW_DOCUMENTS_LOCAL}:${RAW_DOCUMENTS}
+      - ${PROCESSED_DOCUMENTS_LOCAL}:${PROCESSED_DOCUMENTS}
+    ports:
+     - 8000:8000
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DATABASE_USER}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      POSTGRES_DB: ${DATABASE_NAME}
+#    ports:
+#      - "5432:5432"
+    volumes:
+      - rag_backend_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER} -d ${DATABASE_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rag_backend_network
+
+  neo4j:
+    image: neo4j:latest
+    volumes:
+        - rag_backend_neo4j_data:/data
+        - rag_backend_neo4j_log:/logs
+        - rag_backend_neo4j_conf:/conf
+        - rag_backend_neo4j_plugins:/plugins
+    environment:
+        - NEO4J_AUTH=${NEO4J_USERNAME}/${NEO4J_PASSWORD}
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    restart: always
+    networks:
+      - rag_backend_network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7474/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:11434:11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+      OLLAMA_CONTEXT_LENGTH: 4096
+    restart: "no"
+    networks:
+      - rag_backend_network
+    volumes:
+      - rag_backend_ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+volumes:
+  rag_backend_db:
+  rag_backend_neo4j_data:
+  rag_backend_neo4j_log:
+  rag_backend_neo4j_conf:
+  rag_backend_neo4j_plugins:
+  rag_backend_redis:
+  rag_backend_ollama:
+
+networks:
+  rag_backend_network:
+    driver: bridge
